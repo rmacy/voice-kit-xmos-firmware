@@ -1,0 +1,81 @@
+name: Build Nova AEC delay matrix
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: AEC mic delay ${{ matrix.delay_ms }} ms
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        delay_ms: [20, 30, 40, 50, 60]
+
+    steps:
+      - name: Check out firmware and submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Configure delay and unique test version
+        env:
+          DELAY_MS: ${{ matrix.delay_ms }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          path = Path("src/ffva/src/app_conf.h")
+          source = path.read_text()
+          replacements = {
+              r"#define APP_VERSION_MINOR\s+\d+": "#define APP_VERSION_MINOR   4",
+              r"#define APP_VERSION_PATCH\s+\d+": (
+                  f"#define APP_VERSION_PATCH   {os.environ['DELAY_MS']}"
+              ),
+              r"#define appconfINPUT_SAMPLES_MIC_DELAY_MS\s+-?\d+": (
+                  "#define appconfINPUT_SAMPLES_MIC_DELAY_MS        "
+                  f"{os.environ['DELAY_MS']}"
+              ),
+          }
+          for pattern, replacement in replacements.items():
+              source, count = re.subn(pattern, replacement, source)
+              if count != 1:
+                  raise SystemExit(
+                      f"expected one match for {pattern!r}; got {count}"
+                  )
+          path.write_text(source)
+          PY
+
+      - name: Build upgrade image
+        run: |
+          docker pull ghcr.io/xmos/xcore_builder:latest
+          docker run --rm \
+            -u "$(id -u):$(id -g)" \
+            -w /sln_voice \
+            -v "${{ github.workspace }}:/sln_voice" \
+            ghcr.io/xmos/xcore_builder:latest \
+            bash -lc '
+              cmake -B build --toolchain xmos_cmake_toolchain/xs3a.cmake &&
+              cmake --build build \
+                --target create_upgrade_img_example_ffva_int_fixed_delay \
+                -j 4
+            '
+
+      - name: Record checksum
+        run: |
+          sha256sum build/example_ffva_int_fixed_delay_upgrade.bin \
+            > "build/nova-aec-${{ matrix.delay_ms }}ms.sha256"
+
+      - name: Upload firmware
+        uses: actions/upload-artifact@v4
+        with:
+          name: nova-aec-${{ matrix.delay_ms }}ms
+          path: |
+            build/example_ffva_int_fixed_delay_upgrade.bin
+            build/nova-aec-${{ matrix.delay_ms }}ms.sha256
+          if-no-files-found: error
