@@ -53,12 +53,12 @@ jobs:
 
       - name: Build upgrade image
         run: |
-          docker pull ghcr.io/xmos/xcore_builder:latest
+          docker pull ghcr.io/xmos/xcore_builder:v3.0.0
           docker run --rm \
             -u "$(id -u):$(id -g)" \
             -w /sln_voice \
             -v "${{ github.workspace }}:/sln_voice" \
-            ghcr.io/xmos/xcore_builder:latest \
+            ghcr.io/xmos/xcore_builder:v3.0.0 \
             bash -lc '
               cmake -B build --toolchain xmos_cmake_toolchain/xs3a.cmake &&
               cmake --build build \
